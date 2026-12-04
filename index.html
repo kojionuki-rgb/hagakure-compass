@@ -9,8 +9,8 @@
 <section class="section card"><h2>データ</h2><div class="toolbar"><button class="btn" id="exportBtn">Excel / Numbers用CSV</button><button class="btn subtle" id="backupBtn">バックアップJSON</button><label class="btn subtle">復元<input id="restoreInput" type="file" accept="application/json" hidden></label></div><div class="note">支払いは「支払前確認」から。支払完了後に通帳へ記録すると、全体残高も自動更新されます。完了状態だけ確認された記録は、実額が分かるまで残高から差し引きません。</div><div class="field" style="margin-top:10px"><label for="monthPicker">表示する返済対象月</label><input id="monthPicker" type="month" style="max-width:190px"></div></section>
 <section class="section card" id="syncPanel"><h2>Mac・iPhone クラウド同期</h2>
 <div class="note" id="syncStatus" role="status">クラウド未接続（この端末に保存中）</div>
-<div id="syncLogin"><div class="formgrid"><div class="field full"><label>メールアドレス</label><input id="syncEmail" type="email" autocomplete="username" placeholder="メールアドレス"></div><div class="field full"><label>パスワード（8文字以上）</label><input id="syncPassword" type="password" autocomplete="current-password" minlength="8" placeholder="パスワード"></div></div><div class="toolbar"><button class="btn" id="syncSignIn">ログイン</button><button class="btn subtle" id="syncSignUp">初回登録</button></div><div class="note">両端末で同じメールアドレスでログインします。登録時に確認メールが届く場合があります。返済履歴はログインした本人だけが閲覧できます。</div></div>
-<div id="syncConnected" hidden><div class="toolbar"><button class="btn" id="syncPull">クラウドから更新</button><button class="btn subtle" id="syncPush">この端末の履歴をクラウドへ保存</button><button class="btn subtle" id="syncSignOut">ログアウト</button></div><div class="note">初回は記録が最新の端末を選び、「クラウドへ保存」します。もう一方の端末では「クラウドから更新」を使ってください。保存前に必ずJSONバックアップを取ってください。</div></div>
+<div id="syncLogin"><div class="formgrid"><div class="field full"><label>メールアドレス</label><input id="syncEmail" type="email" autocomplete="username" placeholder="メールアドレス"></div><div class="field full"><label>パスワード（8文字以上）</label><input id="syncPassword" type="password" autocomplete="current-password" minlength="8" placeholder="パスワード"></div></div><div class="toolbar"><button class="btn" id="syncSignIn">ログイン</button><button class="btn subtle" id="syncSignUp">初回登録</button><button class="btn subtle" id="syncReset">パスワードを忘れた方</button></div><div class="note">両端末で同じメールアドレスでログインします。登録時に確認メールが届く場合があります。返済履歴はログインした本人だけが閲覧できます。</div></div>
+<div id="syncRecovery" hidden><div class="note">メール認証済みです。新しいパスワードを設定してください。</div><div class="field"><label>新しいパスワード（8文字以上）</label><input id="syncNewPassword" type="password" autocomplete="new-password" minlength="8"></div><div class="field"><label>新しいパスワード（確認）</label><input id="syncNewPasswordAgain" type="password" autocomplete="new-password" minlength="8"></div><div class="toolbar"><button class="btn" id="syncSavePassword">新しいパスワードを設定</button></div></div><div id="syncConnected" hidden><div class="toolbar"><button class="btn" id="syncPull">クラウドから更新</button><button class="btn subtle" id="syncPush">この端末の履歴をクラウドへ保存</button><button class="btn subtle" id="syncSignOut">ログアウト</button></div><div class="note">初回は記録が最新の端末を選び、「クラウドへ保存」します。もう一方の端末では「クラウドから更新」を使ってください。保存前に必ずJSONバックアップを取ってください。</div></div>
 </section>
 <div class="quote">大きな山も、<br>一つずつ崩せば、たいらにできる！</div>
 <section class="section"><h2>返済計画</h2><div class="list" id="list"></div></section>
@@ -109,6 +109,7 @@ const BASE='https://vqokuktwqrhxsvkwgyug.supabase.co';
 const PUB='sb_publishable_dMrMp7HYQNxF0KlxrJHEPA_NJBgXR4n';
 const TOKEN_KEY='hagakureCloudSessionV1';
 const $=id=>document.getElementById(id);
+let recoveryToken=null;
 let session=null,cloudRevision=null,cloudSnapshot=null,dirty=false,conflict=false,busy=false,initDone=false,timer=null;
 function status(msg){$('syncStatus').textContent=msg}
 function current(){return JSON.stringify(ledger)}
@@ -203,6 +204,31 @@ async function signUp(){
   if(obj?.access_token){setSession(obj);await pull(true)}else status('登録受付。確認メールが届いたら認証し、この画面でログインしてください。');
  }catch(e){status('登録失敗：'+e.message)}
 }
+async function sendReset(){
+ const email=$('syncEmail').value.trim();
+ if(!email||!$('syncEmail').checkValidity()){status('登録済みのメールアドレスを入力してください');return;}
+ const button=$('syncReset');button.disabled=true;status('再設定メールを送信中…');
+ try{
+  await request('/auth/v1/recover?redirect_to='+encodeURIComponent('https://kojionuki-rgb.github.io/hagakure-compass/'),{method:'POST',token:PUB,body:{email}});
+  status('再設定メールの送信を受け付けました。受信箱と迷惑メールを確認してください。メール内のリンクから新しいパスワードを設定します。');
+ }catch(e){status('再設定メール送信失敗：'+e.message)}finally{button.disabled=false}
+}
+async function saveNewPassword(){
+ const password=$('syncNewPassword').value,again=$('syncNewPasswordAgain').value;
+ if(!recoveryToken){status('再設定リンクをもう一度開いてください');return;}
+ if(password.length<8||password!==again){status('8文字以上の同じパスワードを2回入力してください');return;}
+ const button=$('syncSavePassword');button.disabled=true;
+ try{
+  await request('/auth/v1/user',{method:'PUT',token:recoveryToken,body:{password}});
+  try{await request('/auth/v1/logout?scope=local',{method:'POST',token:recoveryToken})}catch{}
+  recoveryToken=null;setSession(null);
+  $('syncRecovery').hidden=true;$('syncNewPassword').value='';$('syncNewPasswordAgain').value='';
+  $('syncPassword').value='';
+  status('パスワード再設定完了。メールアドレスと新しいパスワードでログインしてください。返済履歴は変更していません。');
+ }catch(e){status('再設定失敗：'+e.message)}finally{button.disabled=false}
+}
+$('syncReset').addEventListener('click',sendReset);
+$('syncSavePassword').addEventListener('click',saveNewPassword);
 $('syncSignIn').addEventListener('click',signIn);
 $('syncSignUp').addEventListener('click',signUp);
 $('syncSignOut').addEventListener('click',()=>{setSession(null);status('ログアウトしました。端末の履歴はそのまま保存されています。')});
@@ -212,9 +238,22 @@ $('syncPush').addEventListener('click',async()=>{
  // If the cloud has a different revision, the write still fails instead of silently overwriting.
  await push(true);
 });
-try{let stored=JSON.parse(localStorage.getItem(TOKEN_KEY)||'null');if(stored?.access_token&&stored?.refresh_token&&stored?.user?.id)setSession(stored)}catch{}
+const authHash=new URLSearchParams(location.hash.slice(1));
+if(authHash.get('type')==='recovery' && authHash.get('access_token')){
+ recoveryToken=authHash.get('access_token');
+ history.replaceState(null,'',location.pathname+location.search);
+ $('syncLogin').hidden=true;$('syncConnected').hidden=true;$('syncRecovery').hidden=false;
+ status('新しいパスワードを入力してください');
+ $('syncPanel').scrollIntoView({block:'center'});
+}else{
+ if(authHash.has('error')||authHash.has('error_code')){
+  history.replaceState(null,'',location.pathname+location.search);
+  status('認証リンクが無効または期限切れです。再設定メールを再送してください。');
+ }
+ try{let stored=JSON.parse(localStorage.getItem(TOKEN_KEY)||'null');if(stored?.access_token&&stored?.refresh_token&&stored?.user?.id)setSession(stored)}catch{}
+}
 initDone=true;
-if(session)pull(true);
+if(session&&!recoveryToken)pull(true);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session&&!busy){if(dirty)push();else pull(false)}});
 setInterval(()=>{if(session&&!document.hidden&&!busy){if(dirty)push();else pull(false)}},30000);
 })();
